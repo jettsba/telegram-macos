@@ -1,11 +1,14 @@
-import Foundation
-import XCTest
-import SwiftSignalKit
 import BuildConfig
-import sqlcipher
+import Foundation
 @testable import Postbox
+import sqlcipher
+import SwiftSignalKit
+@testable import TelegramContext
+import XCTest
 
-final class DatabaseKeyRotationAppTests: XCTestCase {
+private extension DatabaseKeyRotationFinisher { func attemptNow() -> DatabaseKeyRotationAttempt { queue.sync { attempt() } } }
+
+final class DatabaseKeyRotationTests: XCTestCase {
     private var queue: Queue!
     private var rootPath: String!
     private var outsidePath: String!
@@ -16,8 +19,8 @@ final class DatabaseKeyRotationAppTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        queue = Queue(name: "DatabaseKeyRotationAppTests")
-        let base = NSTemporaryDirectory() + "DatabaseKeyRotationAppTests-" + UUID().uuidString
+        queue = Queue(name: "DatabaseKeyRotationTests")
+        let base = NSTemporaryDirectory() + "DatabaseKeyRotationTests-" + UUID().uuidString
         rootPath = base + "/profile"
         outsidePath = base + "/outside"
         try! FileManager.default.createDirectory(atPath: rootPath, withIntermediateDirectories: true)
@@ -398,7 +401,7 @@ final class DatabaseKeyRotationAppTests: XCTestCase {
         XCTAssertTrue(encryption.beginRotation())
         let rotated = databaseEncryptionParameters(encryption.decrypt()!)!
         let assistantComplete = Atomic<Bool>(value: false)
-        let notification = Notification.Name("DatabaseKeyRotationAppTests.assistant")
+        let notification = Notification.Name("DatabaseKeyRotationTests.assistant")
         let done = expectation(description: "finished after the notification")
         let finisher = DatabaseKeyRotationFinisher(rootPath: rootPath, encryptionParameters: rotated, minimumRetryDelay: 3600, environment: .init(isLocked: { false }, assistantComplete: { assistantComplete.with { $0 } }, finishRotation: { encryption.finishRotation() }, log: { _ in }), finished: { done.fulfill() })
         finisher.start(retryingOn: notification)
@@ -633,7 +636,7 @@ final class DatabaseKeyRotationAppTests: XCTestCase {
         }
         XCTAssertEqual(finisher(rotated, encryption).attemptNow(), .finished)
 
-        let alone = NSTemporaryDirectory() + "DatabaseKeyRotationAppTests-garbage-" + UUID().uuidString
+        let alone = NSTemporaryDirectory() + "DatabaseKeyRotationTests-garbage-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: alone) }
         let aloneEncryption = AppEncryptionParameters(path: alone)
         let aloneKey = aloneEncryption.decrypt()!
@@ -835,7 +838,7 @@ final class DatabaseKeyRotationAppTests: XCTestCase {
         }
         XCTAssertNotNil(AppEncryptionParameters(path: rootPath).decrypt()!.previousKey)
 
-        let alone = NSTemporaryDirectory() + "DatabaseKeyRotationAppTests-wal-" + UUID().uuidString
+        let alone = NSTemporaryDirectory() + "DatabaseKeyRotationTests-wal-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: alone) }
         let aloneKey = AppEncryptionParameters(path: alone).decrypt()!
         crashLeftDatabase(alone + "/account-1/postbox/db", encryptionParameters: parameters(0x66))

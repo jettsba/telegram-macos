@@ -102,6 +102,7 @@ enum StartAccounts {
         }, signsInToTest: usesTestServers))
         shared.connectSpeech()
         shared.followDeviceName()
+        shared.finishNewKey(encryption)
         return shared
     }
 }

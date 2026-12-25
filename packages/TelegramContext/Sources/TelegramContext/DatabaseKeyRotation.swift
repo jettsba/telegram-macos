@@ -1,8 +1,9 @@
-import Foundation
-import Postbox
 import BuildConfig
+import Foundation
+import PlatformServices
+import Postbox
 
-func databaseEncryptionParameters(_ parameters: DeviceSpecificEncryptionParameters, forceEncryptionIfNoSet: Bool = true) -> ValueBoxEncryptionParameters? {
+public func databaseEncryptionParameters(_ parameters: DeviceSpecificEncryptionParameters, forceEncryptionIfNoSet: Bool = true) -> ValueBoxEncryptionParameters? {
     guard let key = ValueBoxEncryptionParameters.Key(data: parameters.key), let salt = ValueBoxEncryptionParameters.Salt(data: parameters.salt) else {
         return nil
     }
@@ -16,11 +17,11 @@ func databaseEncryptionParameters(_ parameters: DeviceSpecificEncryptionParamete
     return ValueBoxEncryptionParameters(forceEncryptionIfNoSet: forceEncryptionIfNoSet, key: key, salt: salt, previous: previous)
 }
 
-struct AccountsMetadataProbe {
-    let deviceKey: DatabaseDeviceKeyStatus
-    let encryptionParameters: ValueBoxEncryptionParameters?
-    let database: ValueBoxDatabaseKeyState
-    let guardDatabase: ValueBoxDatabaseKeyState
+public struct AccountsMetadataProbe {
+    public let deviceKey: DatabaseDeviceKeyStatus
+    public let encryptionParameters: ValueBoxEncryptionParameters?
+    public let database: ValueBoxDatabaseKeyState
+    public let guardDatabase: ValueBoxDatabaseKeyState
 }
 
 private func unknownKeyProbeParameters() -> ValueBoxEncryptionParameters {
@@ -41,7 +42,7 @@ func accountsMetadataEncryptionParameters(rootPath: String, owner: Bool) -> (Dat
     return (.available, ValueBoxEncryptionParameters(forceEncryptionIfNoSet: owner, key: key, salt: salt))
 }
 
-func probeAccountsMetadata(rootPath: String, basePath: String, owner: Bool) -> AccountsMetadataProbe {
+public func probeAccountsMetadata(rootPath: String, basePath: String, owner: Bool) -> AccountsMetadataProbe {
     let (deviceKey, parameters) = accountsMetadataEncryptionParameters(rootPath: rootPath, owner: owner)
     let probing = parameters ?? unknownKeyProbeParameters()
     let database = SqliteValueBox.probeDatabaseKeyState(basePath: basePath + "/db", encryptionParameters: probing)
@@ -76,22 +77,12 @@ private func databaseKeyIsMissingFileError(_ error: Error) -> Bool {
     return false
 }
 
-private func databaseKeyCanonicalPath(_ path: String) -> String? {
-    guard let resolved = realpath(path, nil) else {
-        return nil
-    }
-    defer {
-        free(resolved)
-    }
-    return String(cString: resolved)
-}
-
 private func databaseKeyPath(_ path: String, isInside root: String) -> Bool {
     return path == root || path.hasPrefix(root + "/")
 }
 
 func databaseKeyDatabases(rootPath: String) -> DatabaseKeyDatabases {
-    guard let root = databaseKeyCanonicalPath(rootPath) else {
+    guard let root = PlatformFiles.canonicalPath(rootPath) else {
         return DatabaseKeyDatabases(basePaths: [], complete: false)
     }
     var isDirectory: ObjCBool = false
@@ -121,7 +112,7 @@ func databaseKeyDatabases(rootPath: String) -> DatabaseKeyDatabases {
                     continue
                 }
                 var targetIsDirectory: ObjCBool = false
-                guard let target = databaseKeyCanonicalPath(url.path), FileManager.default.fileExists(atPath: target, isDirectory: &targetIsDirectory) else {
+                guard let target = PlatformFiles.canonicalPath(url.path), FileManager.default.fileExists(atPath: target, isDirectory: &targetIsDirectory) else {
                     complete = false
                     continue
                 }
@@ -139,15 +130,10 @@ func databaseKeyDatabases(rootPath: String) -> DatabaseKeyDatabases {
                     enumerator.skipDescendants()
                     for storage in ["storage", "cache-storage"] {
                         let storageURL = url.appendingPathComponent(storage, isDirectory: true)
-                        var attributes = stat()
-                        if lstat(storageURL.path, &attributes) == 0 {
-                            if (attributes.st_mode & S_IFMT) == S_IFDIR {
-                                roots.append((storageURL, false))
-                            } else {
-                                complete = false
-                            }
-                        } else if errno != ENOENT {
-                            complete = false
+                        switch PlatformFiles.kind(storageURL) {
+                        case .directory: roots.append((storageURL, false))
+                        case .missing: break
+                        case .file, .other: complete = false
                         }
                     }
                 }
@@ -193,8 +179,8 @@ func databaseKeyUnreadableReason(_ probe: ValueBoxDatabaseKeyProbe, hasPrevious:
 }
 
 func databaseKeyWalPending(basePath: String) -> Bool {
-    var attributes = stat()
-    return lstat(basePath + "/" + databaseKeyDatabaseFileName + "-wal", &attributes) == 0 && attributes.st_size > 0
+    let log = basePath + "/" + databaseKeyDatabaseFileName + "-wal"
+    return PlatformFiles.kind(URL(fileURLWithPath: log)) == .other || databaseKeyFileSize(log) > 0
 }
 
 func databaseKeyState(basePath: String, encryptionParameters: ValueBoxEncryptionParameters) -> ValueBoxDatabaseKeyState {
@@ -230,8 +216,7 @@ func databaseKeyAccountDatabases(rootPath: String) -> [String] {
     var result: [String] = []
     for entry in entries.sorted() where entry.hasPrefix("account-") {
         let basePath = rootPath + "/" + entry + "/postbox/db"
-        var attributes = stat()
-        if stat(basePath + "/" + databaseKeyDatabaseFileName, &attributes) == 0, (attributes.st_mode & S_IFMT) == S_IFREG, attributes.st_size > 0 {
+        if databaseKeyFileSize(basePath + "/" + databaseKeyDatabaseFileName) > 0 {
             result.append(basePath)
         }
     }
@@ -270,13 +255,13 @@ func databaseKeyLaunchVerdict(_ probes: [DatabaseKeyLaunchProbe]) -> AppEncrypti
     return .deviceKeyMismatch
 }
 
-enum DatabaseKeyLaunchPlan {
+public enum DatabaseKeyLaunchPlan {
     case launch(ValueBoxEncryptionParameters)
     case migrate(ValueBoxEncryptionParameters)
     case blocked(AppEncryptionStatus)
 }
 
-func prepareDatabaseKeyLaunch(rootPath: String, unlocked: DeviceSpecificEncryptionParameters, rotate: (DeviceSpecificEncryptionParameters) -> DeviceSpecificEncryptionParameters) -> DatabaseKeyLaunchPlan {
+public func prepareDatabaseKeyLaunch(rootPath: String, unlocked: DeviceSpecificEncryptionParameters, rotate: (DeviceSpecificEncryptionParameters) -> DeviceSpecificEncryptionParameters) -> DatabaseKeyLaunchPlan {
     guard let unlockedParameters = databaseEncryptionParameters(unlocked) else {
         return .blocked(.damaged)
     }
@@ -312,7 +297,7 @@ func loadDatabaseKeyMigrationFailures(rootPath: String) -> [String: DatabaseKeyM
 func storeDatabaseKeyMigrationFailures(_ failures: [String: DatabaseKeyMigrationFailure], rootPath: String) {
     let path = rootPath + "/" + databaseKeyMigrationFailuresName
     if failures.isEmpty {
-        unlink(path)
+        PlatformFiles.remove(URL(fileURLWithPath: path))
         return
     }
     if let data = try? JSONEncoder().encode(failures) {
@@ -320,19 +305,15 @@ func storeDatabaseKeyMigrationFailures(_ failures: [String: DatabaseKeyMigration
     }
 }
 
-func databaseKeyAvailableSpace(path: String) -> Int64? {
-    var info = statfs()
-    guard statfs(path, &info) == 0 else {
-        return nil
-    }
-    return Int64(info.f_bavail) * Int64(info.f_bsize)
+public func databaseKeyAvailableSpace(path: String) -> Int64? {
+    PlatformFiles.availableCapacity(URL(fileURLWithPath: path))
 }
 
 let launchStorageAmpleSpace: Int64 = 64 * 1024 * 1024
 let launchStorageRequiredSpace = 4 * 1024 * 1024
 let launchStorageCheckFileName = ".launch-storage-check"
 
-func profileStorageAcceptsWrites(rootPath: String, availableSpace: (String) -> Int64? = databaseKeyAvailableSpace(path:)) -> Bool {
+public func profileStorageAcceptsWrites(rootPath: String, availableSpace: (String) -> Int64? = databaseKeyAvailableSpace(path:)) -> Bool {
     if let available = availableSpace(rootPath), available >= launchStorageAmpleSpace {
         return true
     }
@@ -349,34 +330,30 @@ func profileStorageAcceptsWrites(rootPath: String, availableSpace: (String) -> I
 }
 
 private func databaseKeyFileSize(_ path: String) -> Int64 {
-    var attributes = stat()
-    guard stat(path, &attributes) == 0 else {
-        return 0
-    }
-    return Int64(attributes.st_size)
+    PlatformFiles.size(URL(fileURLWithPath: path)) ?? 0
 }
 
 let databaseKeyMigrationSpaceMargin: Int64 = 64 * 1024 * 1024
 
-enum DatabaseKeyMigrationSkip: Equatable {
+public enum DatabaseKeyMigrationSkip: Equatable {
     case space(needed: Int64, available: Int64?)
     case backoff(failures: Int)
 }
 
-struct DatabaseKeyMigrationReport: Equatable {
-    var complete: Bool
-    var results: [String: ValueBoxDatabaseMigrationResult]
-    var skipped: [String: DatabaseKeyMigrationSkip]
+public struct DatabaseKeyMigrationReport: Equatable {
+    public var complete: Bool
+    public var results: [String: ValueBoxDatabaseMigrationResult]
+    public var skipped: [String: DatabaseKeyMigrationSkip]
 }
 
-final class DatabaseKeyMigrationExitGuard {
-    static let shared = DatabaseKeyMigrationExitGuard()
+public final class DatabaseKeyMigrationExitGuard {
+    public static let shared = DatabaseKeyMigrationExitGuard()
 
     private let lock = NSLock()
     private var running = 0
     private var terminating = false
 
-    func enter() {
+    public func enter() {
         lock.lock()
         if terminating {
             lock.unlock()
@@ -386,13 +363,13 @@ final class DatabaseKeyMigrationExitGuard {
         lock.unlock()
     }
 
-    func leave() {
+    public func leave() {
         lock.lock()
         running -= 1
         lock.unlock()
     }
 
-    func applicationWillTerminate() {
+    public func applicationWillTerminate() {
         lock.lock()
         terminating = true
         let migrating = running > 0
@@ -403,7 +380,7 @@ final class DatabaseKeyMigrationExitGuard {
     }
 }
 
-func migrateDatabaseKeyDatabases(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, now: Date = Date(), availableSpace: (String) -> Int64? = databaseKeyAvailableSpace(path:), progress: @escaping (Float) -> Void = { _ in }) -> DatabaseKeyMigrationReport {
+public func migrateDatabaseKeyDatabases(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, now: Date = Date(), availableSpace: (String) -> Int64? = databaseKeyAvailableSpace(path:), progress: @escaping (Float) -> Void = { _ in }) -> DatabaseKeyMigrationReport {
     DatabaseKeyMigrationExitGuard.shared.enter()
     defer {
         DatabaseKeyMigrationExitGuard.shared.leave()
@@ -414,7 +391,7 @@ func migrateDatabaseKeyDatabases(rootPath: String, encryptionParameters: ValueBo
     let parameters = databaseKeySweepParameters(encryptionParameters)
     let databases = databaseKeyDatabases(rootPath: rootPath)
     var failures = loadDatabaseKeyMigrationFailures(rootPath: rootPath)
-    let rootPrefix = (databaseKeyCanonicalPath(rootPath) ?? rootPath) + "/"
+    let rootPrefix = (PlatformFiles.canonicalPath(rootPath) ?? rootPath) + "/"
     let relative: (String) -> String = { path in
         return path.hasPrefix(rootPrefix) ? String(path.dropFirst(rootPrefix.count)) : path
     }
@@ -488,15 +465,19 @@ enum DatabaseKeyRotationAttempt: Equatable {
     case finishRefused
 }
 
-final class DatabaseKeyRotationFinisher {
-    struct Environment {
-        var isLocked: () -> Bool
-        var assistantComplete: () -> Bool
-        var finishRotation: () -> Bool
-        var log: (String) -> Void
+public final class DatabaseKeyRotationFinisher {
+    public struct Environment {
+        let isLocked: () -> Bool
+        let assistantComplete: () -> Bool
+        let finishRotation: () -> Bool
+        let log: (String) -> Void
+
+        public init(isLocked: @escaping () -> Bool, assistantComplete: @escaping () -> Bool = { true }, finishRotation: @escaping () -> Bool, log: @escaping (String) -> Void) {
+            (self.isLocked, self.assistantComplete, self.finishRotation, self.log) = (isLocked, assistantComplete, finishRotation, log)
+        }
     }
 
-    private let queue = DispatchQueue(label: "org.telegram.database-key-rotation", qos: .utility)
+    let queue = DispatchQueue(label: "org.telegram.database-key-rotation", qos: .utility)
     private let rootPath: String
     private let encryptionParameters: ValueBoxEncryptionParameters
     private let environment: Environment
@@ -509,7 +490,7 @@ final class DatabaseKeyRotationFinisher {
     private let minimumRetryDelay: TimeInterval
     private let maximumRetryDelay: TimeInterval
 
-    init(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, minimumRetryDelay: TimeInterval = 30, maximumRetryDelay: TimeInterval = 1800, environment: Environment, finished: @escaping () -> Void) {
+    public init(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, minimumRetryDelay: TimeInterval = 30, maximumRetryDelay: TimeInterval = 1800, environment: Environment, finished: @escaping () -> Void) {
         self.rootPath = rootPath
         self.encryptionParameters = encryptionParameters
         self.minimumRetryDelay = minimumRetryDelay
@@ -524,7 +505,7 @@ final class DatabaseKeyRotationFinisher {
         }
     }
 
-    func start(retryingOn notification: Notification.Name?) {
+    public func start(retryingOn notification: Notification.Name? = nil) {
         if let notification {
             observer = NotificationCenter.default.addObserver(forName: notification, object: nil, queue: nil, using: { [weak self] _ in
                 self?.check()
@@ -533,7 +514,7 @@ final class DatabaseKeyRotationFinisher {
         check()
     }
 
-    func stop() {
+    public func stop() {
         queue.async {
             self.isStopped = true
         }
@@ -592,7 +573,7 @@ final class DatabaseKeyRotationFinisher {
         return .databasesPending(states.filter { !databaseKeyRotationCanFinish([$0.value]) }.map { $0.key }.sorted())
     }
 
-    private func attempt() -> DatabaseKeyRotationAttempt {
+    func attempt() -> DatabaseKeyRotationAttempt {
         DatabaseKeyMigrationExitGuard.shared.enter()
         defer {
             DatabaseKeyMigrationExitGuard.shared.leave()

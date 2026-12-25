@@ -17,7 +17,8 @@ final class StartShared: AppShared, SharedAccountContextProtocol {
     var appEncryptionValue: AppEncryptionParameters { folder.key }
     var showUpgrade: (Float, Bool) -> Void = { _, _ in }
     let systemProxy: SystemProxyFollower
-    private let deviceName = MetaDisposable()
+    private let deviceName = MetaDisposable(), passcode = MetaDisposable()
+    private(set) var newKey: DatabaseKeyRotationFinisher?
     var callStatusBarMenuItems: (() -> [ContextMenuItem])? { didSet { Queue.mainQueue().async { [weak self] in self?.refreshTray() } } }
     private lazy var tray = StartTray(self)
 
@@ -26,7 +27,24 @@ final class StartShared: AppShared, SharedAccountContextProtocol {
         super.init(accountManager: accountManager)
     }
 
-    deinit { deviceName.dispose() }
+    deinit {
+        deviceName.dispose()
+        passcode.dispose()
+        newKey?.stop()
+    }
+
+    func finishNewKey(_ encryption: ValueBoxEncryptionParameters) {
+        guard encryption.previous != nil, newKey == nil else { return }
+        let isLocked = Atomic(value: true)
+        passcode.set(isPasscodeLocked.start(next: { _ = isLocked.swap($0) }))
+        newKey = DatabaseKeyRotationFinisher(rootPath: folder.url.path, encryptionParameters: encryption, environment: .init(isLocked: { isLocked.with { $0 } }, finishRotation: { [folder] in folder.key.finishRotation() }, log: { Logger.shared.log("DatabaseKey", $0) }), finished: { [weak self] in
+            DispatchQueue.main.async {
+                self?.newKey?.stop()
+                self?.passcode.set(nil)
+            }
+        })
+        newKey?.start()
+    }
 
     func refreshTray() { tray.refresh() }
 

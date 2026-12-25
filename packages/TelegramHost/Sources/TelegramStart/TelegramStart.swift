@@ -61,7 +61,9 @@ public final class TelegramStart {
             lock?.close()
             lock = nil
         }
-        if let encryption = folder.encryption { open(encryption) } else { lock = StartLock(folder, window: window, isDark: isDark, warn: warn, opened: open) }
+        let start = StartLock(folder, window: window, isDark: isDark, warn: warn, opened: open)
+        lock = start
+        start.start()
     }
 
     private static func tileServer(_ address: String) -> DesktopMapTileServer? {

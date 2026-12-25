@@ -79,6 +79,23 @@ extension PlatformFiles {
         return attributes & DWORD(FILE_ATTRIBUTE_DIRECTORY) != 0 ? .directory : .file
     }
 
+    public static func size(_ url: URL) -> Int64? {
+        var attributes = WIN32_FILE_ATTRIBUTE_DATA()
+        guard kind(url) == .file, GetFileAttributesExW(nativePath(url.path), GetFileExInfoStandard, &attributes) else { return nil }
+        return Int64(attributes.nFileSizeHigh) << 32 | Int64(attributes.nFileSizeLow)
+    }
+
+    public static func availableCapacity(_ directory: URL) -> Int64? {
+        var available = ULARGE_INTEGER()
+        guard GetDiskFreeSpaceExW(nativePath(directory.path), &available, nil, nil) else { return nil }
+        return Int64(clamping: available.QuadPart)
+    }
+
+    public static func canonicalPath(_ path: String) -> String? {
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        return exists(url) ? url.path : nil
+    }
+
     public static func contents(_ url: URL, maximumLength: Int = maximumLength) -> [UInt8]? {
         guard kind(url) == .file else { return nil }
         let path = nativePath(url.path)
@@ -176,6 +193,25 @@ extension PlatformFiles {
         case S_IFDIR: return .directory
         default: return .other
         }
+    }
+
+    public static func size(_ url: URL) -> Int64? {
+        var attributes = stat()
+        guard stat(url.path, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG else { return nil }
+        return Int64(attributes.st_size)
+    }
+
+    public static func availableCapacity(_ directory: URL) -> Int64? {
+        var information = statfs()
+        guard statfs(directory.path, &information) == 0 else { return nil }
+        let (bytes, overflow) = Int64(clamping: information.f_bavail).multipliedReportingOverflow(by: Int64(information.f_bsize))
+        return overflow ? .max : bytes
+    }
+
+    public static func canonicalPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     public static func contents(_ url: URL, maximumLength: Int = maximumLength) -> [UInt8]? {
