@@ -1,3 +1,4 @@
+import BuildConfig
 import Foundation
 import PeerInfoUI
 import PlatformServices
@@ -46,12 +47,12 @@ final class ScreensTests: XCTestCase {
         return result.elements
     }
 
-    private func page(_ arguments: String..., shows text: String) throws -> Set<String> { try page(arguments, shows: text) }
+    private func page(_ arguments: String..., shows text: String, environment: [String: String] = [:]) throws -> Set<String> { try page(arguments, shows: text, environment: environment) }
 
-    private func page(_ arguments: [String], shows text: String) throws -> Set<String> {
+    private func page(_ arguments: [String], shows text: String, environment: [String: String] = [:]) throws -> Set<String> {
         var page: Set<String> = []
         for seconds in [3, 10, 30] where !page.contains(text) {
-            page = try texts(run(["--day", "--wait", String(seconds)] + arguments).elements)
+            page = try texts(run(["--day", "--wait", String(seconds)] + arguments, environment: environment).elements)
         }
         XCTAssertTrue(page.contains(text), "\(page)")
         return page
@@ -333,6 +334,29 @@ final class ScreensTests: XCTestCase {
             wait(for: [stored], timeout: 10)
         }
         XCTAssertTrue(try page(shows: title).contains("Log in by phone number"))
+    }
+
+    func testAKeyThatLayUnprotectedIsReplacedWhenTheKeyringIsBack() throws {
+        let root = folder.appendingPathComponent("root").path
+        func start(_ environment: [String: String] = [:]) throws { XCTAssertTrue(try page("--sample", folder.path, "--open", "settings.notifications", shows: "Private Chats", environment: environment).contains("Show Message Text")) }
+        func accounts() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: root).filter { $0.hasPrefix("account-") }.sorted() }
+        func opens(_ key: DeviceSpecificEncryptionParameters) -> Bool {
+            if case .blocked = prepareDatabaseKeyLaunch(rootPath: root, unlocked: key, rotate: { $0 }) { return false }
+            return true
+        }
+        AppEncryptionParameters.setDeviceKeyProvider({ _, _ in .missing() }, owner: false)
+        defer { AppEncryptionParameters.setDeviceKeyProvider(nil, owner: false) }
+        try start(["DBUS_SESSION_BUS_ADDRESS": "unix:path=/missing"])
+        guard let old = AppEncryptionParameters(path: root).decrypt() else { throw XCTSkip("This system always protects the key") }
+        let kept = try accounts()
+        XCTAssertFalse(kept.isEmpty)
+        XCTAssertTrue(opens(old))
+        for _ in 0 ..< 2 {
+            try start()
+            guard AppEncryptionParameters(path: root).decrypt() == nil else { throw XCTSkip("There is no keyring here") }
+            XCTAssertFalse(opens(old))
+            XCTAssertEqual(try accounts(), kept)
+        }
     }
 
     func testAnOpenedAccountShowsItsSettings() throws {

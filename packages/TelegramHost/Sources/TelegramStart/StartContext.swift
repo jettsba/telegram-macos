@@ -36,14 +36,16 @@ final class StartShared: AppShared, SharedAccountContextProtocol {
     func finishNewKey(_ encryption: ValueBoxEncryptionParameters) {
         guard encryption.previous != nil, newKey == nil else { return }
         let isLocked = Atomic(value: true)
-        passcode.set(isPasscodeLocked.start(next: { _ = isLocked.swap($0) }))
-        newKey = DatabaseKeyRotationFinisher(rootPath: folder.url.path, encryptionParameters: encryption, environment: .init(isLocked: { isLocked.with { $0 } }, finishRotation: { [folder] in folder.key.finishRotation() }, log: { Logger.shared.log("DatabaseKey", $0) }), finished: { [weak self] in
+        newKey = DatabaseKeyRotationFinisher(rootPath: folder.url.path, encryptionParameters: encryption, accountsMetadata: true, environment: .init(isLocked: { isLocked.with { $0 } }, finishRotation: { [folder] in folder.key.finishRotation() }, log: { Logger.shared.log("DatabaseKey", $0) }), finished: { [weak self] in
             DispatchQueue.main.async {
                 self?.newKey?.stop()
                 self?.passcode.set(nil)
             }
         })
-        newKey?.start()
+        passcode.set(isPasscodeLocked.start(next: { [weak self] in
+            _ = isLocked.swap($0)
+            if !$0 { self?.newKey?.check() }
+        }))
     }
 
     func refreshTray() { tray.refresh() }

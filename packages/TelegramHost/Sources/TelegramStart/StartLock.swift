@@ -49,7 +49,7 @@ final class StartLock {
         progress?.show(in: window)
         window.makeKeyAndOrderFront(nil)
         DispatchQueue.global().async { [self] in
-            let report = migrateDatabaseKeyDatabases(rootPath: folder.url.path, encryptionParameters: encryption) { value in
+            let report = migrateDatabaseKeyDatabases(rootPath: folder.url.path, encryptionParameters: encryption, accountsMetadata: true) { value in
                 DispatchQueue.main.async { [self] in progress?.setProgress(value) }
             }
             Logger.shared.log("DatabaseKey", "launch migration complete: \(report.complete), \(report.results), skipped \(report.skipped)")

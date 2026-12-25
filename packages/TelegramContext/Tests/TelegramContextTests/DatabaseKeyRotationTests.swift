@@ -501,6 +501,22 @@ final class DatabaseKeyRotationTests: XCTestCase {
         XCTAssertNotEqual(parameters.key.data, old.key.data)
     }
 
+    func testAnAccountsListUnderTheRotatedKeyIsMovedBeforeTheOldKeyIsDropped() throws {
+        let (encryption, old, rotated) = rotatedProfile()
+        let metadata = path("accounts-metadata/db")
+        createDatabase(metadata, encryptionParameters: old)
+        XCTAssertFalse(databaseKeyDatabases(rootPath: rootPath).basePaths.contains(resolved("accounts-metadata/db")))
+        let finisher = DatabaseKeyRotationFinisher(rootPath: rootPath, encryptionParameters: rotated, accountsMetadata: true, environment: .init(isLocked: { false }, finishRotation: { encryption.finishRotation() }, log: { _ in }), finished: {})
+        let full = migrateDatabaseKeyDatabases(rootPath: rootPath, encryptionParameters: rotated, accountsMetadata: true, availableSpace: { _ in 0 }, progress: { _ in })
+        XCTAssertFalse(full.complete)
+        XCTAssertTrue(full.skipped.keys.contains(resolved("accounts-metadata/db")))
+        XCTAssertEqual(databaseKeyState(basePath: metadata, encryptionParameters: rotated), .previous)
+        XCTAssertEqual(finisher.attemptNow(), .finished)
+        let current = databaseEncryptionParameters(AppEncryptionParameters(path: rootPath).decrypt()!)!
+        XCTAssertNil(current.previous)
+        XCTAssertEqual(read(open(metadata, removeDatabaseOnError: false, encryptionParameters: current)), payload(metadata))
+    }
+
     func testOnlyANotADatabaseResultForEveryKeyLetsTheRotationFinish() throws {
         let (encryption, old, rotated) = rotatedProfile()
         createDatabase(path("account-2/postbox/db"), encryptionParameters: parameters(0x44))

@@ -81,7 +81,7 @@ private func databaseKeyPath(_ path: String, isInside root: String) -> Bool {
     return path == root || path.hasPrefix(root + "/")
 }
 
-func databaseKeyDatabases(rootPath: String) -> DatabaseKeyDatabases {
+func databaseKeyDatabases(rootPath: String, accountsMetadata: Bool = false) -> DatabaseKeyDatabases {
     guard let root = PlatformFiles.canonicalPath(rootPath) else {
         return DatabaseKeyDatabases(basePaths: [], complete: false)
     }
@@ -122,7 +122,7 @@ func databaseKeyDatabases(rootPath: String) -> DatabaseKeyDatabases {
                 continue
             }
             if values?.isDirectory == true {
-                if isProfileRoot && enumerator.level == 1 && (name == accountsMetadataDirectoryName || name == databaseKeySystemLibraryDirectoryName || name.hasPrefix(localWipeLeftoverPrefix)) {
+                if isProfileRoot && enumerator.level == 1 && (name == accountsMetadataDirectoryName && !accountsMetadata || name == databaseKeySystemLibraryDirectoryName || name.hasPrefix(localWipeLeftoverPrefix)) {
                     enumerator.skipDescendants()
                 } else if name == databaseKeyExportDirectoryName {
                     enumerator.skipDescendants()
@@ -197,8 +197,8 @@ func databaseKeyState(basePath: String, encryptionParameters: ValueBoxEncryption
     return probe.state
 }
 
-func databaseKeyStates(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters) -> [String: ValueBoxDatabaseKeyState]? {
-    let databases = databaseKeyDatabases(rootPath: rootPath)
+func databaseKeyStates(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, accountsMetadata: Bool = false) -> [String: ValueBoxDatabaseKeyState]? {
+    let databases = databaseKeyDatabases(rootPath: rootPath, accountsMetadata: accountsMetadata)
     guard databases.complete else {
         return nil
     }
@@ -380,7 +380,7 @@ public final class DatabaseKeyMigrationExitGuard {
     }
 }
 
-public func migrateDatabaseKeyDatabases(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, now: Date = Date(), availableSpace: (String) -> Int64? = databaseKeyAvailableSpace(path:), progress: @escaping (Float) -> Void = { _ in }) -> DatabaseKeyMigrationReport {
+public func migrateDatabaseKeyDatabases(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, accountsMetadata: Bool = false, now: Date = Date(), availableSpace: (String) -> Int64? = databaseKeyAvailableSpace(path:), progress: @escaping (Float) -> Void = { _ in }) -> DatabaseKeyMigrationReport {
     DatabaseKeyMigrationExitGuard.shared.enter()
     defer {
         DatabaseKeyMigrationExitGuard.shared.leave()
@@ -389,7 +389,7 @@ public func migrateDatabaseKeyDatabases(rootPath: String, encryptionParameters: 
         return DatabaseKeyMigrationReport(complete: true, results: [:], skipped: [:])
     }
     let parameters = databaseKeySweepParameters(encryptionParameters)
-    let databases = databaseKeyDatabases(rootPath: rootPath)
+    let databases = databaseKeyDatabases(rootPath: rootPath, accountsMetadata: accountsMetadata)
     var failures = loadDatabaseKeyMigrationFailures(rootPath: rootPath)
     let rootPrefix = (PlatformFiles.canonicalPath(rootPath) ?? rootPath) + "/"
     let relative: (String) -> String = { path in
@@ -480,6 +480,7 @@ public final class DatabaseKeyRotationFinisher {
     let queue = DispatchQueue(label: "org.telegram.database-key-rotation", qos: .utility)
     private let rootPath: String
     private let encryptionParameters: ValueBoxEncryptionParameters
+    private let accountsMetadata: Bool
     private let environment: Environment
     private let finished: () -> Void
     private var isFinished = false
@@ -490,9 +491,10 @@ public final class DatabaseKeyRotationFinisher {
     private let minimumRetryDelay: TimeInterval
     private let maximumRetryDelay: TimeInterval
 
-    public init(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, minimumRetryDelay: TimeInterval = 30, maximumRetryDelay: TimeInterval = 1800, environment: Environment, finished: @escaping () -> Void) {
+    public init(rootPath: String, encryptionParameters: ValueBoxEncryptionParameters, accountsMetadata: Bool = false, minimumRetryDelay: TimeInterval = 30, maximumRetryDelay: TimeInterval = 1800, environment: Environment, finished: @escaping () -> Void) {
         self.rootPath = rootPath
         self.encryptionParameters = encryptionParameters
+        self.accountsMetadata = accountsMetadata
         self.minimumRetryDelay = minimumRetryDelay
         self.maximumRetryDelay = maximumRetryDelay
         self.environment = environment
@@ -524,7 +526,7 @@ public final class DatabaseKeyRotationFinisher {
         }
     }
 
-    func check() {
+    public func check() {
         queue.async { [weak self] in
             guard let self, !self.isStopped else {
                 return
@@ -557,7 +559,7 @@ public final class DatabaseKeyRotationFinisher {
 
     private func pendingDatabases(migrating: Bool) -> DatabaseKeyRotationAttempt? {
         let parameters = databaseKeySweepParameters(encryptionParameters)
-        guard var states = databaseKeyStates(rootPath: rootPath, encryptionParameters: parameters) else {
+        guard var states = databaseKeyStates(rootPath: rootPath, encryptionParameters: parameters, accountsMetadata: accountsMetadata) else {
             return .enumerationIncomplete
         }
         if migrating {
