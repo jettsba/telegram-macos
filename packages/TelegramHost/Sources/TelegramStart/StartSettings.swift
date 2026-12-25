@@ -16,8 +16,7 @@ struct StartSettingsLink: SettingsSearchInAppLinkValue {
     }
 }
 
-/// The hooks of `SettingsUI`, as the Mac app sets them (`SettingsWiring`). There is no updater in this program. The colour pages keep
-/// their placeholder until their own hooks arrive.
+/// The hooks of `SettingsUI`, as the Mac app sets them (`SettingsWiring`). There is no updater in this program.
 enum StartSettings {
     static func install() {
         SettingsWiring.install(SettingsWiring.hooks(executeInAppLink: { link in
@@ -33,6 +32,6 @@ enum StartSettings {
         }, instantViewInAppLink: { link, webpage, anchor in
             StartSettingsLink(address: link, page: (webpage, anchor))
         }, appUpdateState: { nil }))
-        SelectColorHooks.install(.placeholder)
+        SelectColorWiring.install()
     }
 }

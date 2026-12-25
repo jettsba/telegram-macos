@@ -111,7 +111,7 @@ func installSettingsUIHooks() {
     hooks.makeAvatarVideoLayer = SettingsRootAvatarVideoLayer.init
     hooks.importWallpaperImage = { importWallpaperImage(postbox: $0.postbox, data: $1) }
     SettingsWiring.install(hooks)
-    installSelectColorHooks()
+    SelectColorWiring.install()
 }
 
 private var keyboardShortcutsMenuSync: Disposable?
