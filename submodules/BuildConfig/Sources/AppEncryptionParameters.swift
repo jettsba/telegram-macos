@@ -143,10 +143,10 @@ public final class AppEncryptionParameters {
         reseal({ $0.count == Envelope.rotatingPlainLength ? Array($0.prefix(Envelope.plainLength)) : nil }, flags: { $0 })
     }
 
-    @discardableResult public func change(_ passcode: String) -> Bool {
+    @discardableResult public func change(_ passcode: String, requestingRotation: Bool = false) -> Bool {
         locked {
             guard let plain = plain(), !Files.exists(pendingURL), prepareStorage(plain) else { return false }
-            let flags = Envelope(Files.contents(envelopeURL))?.flags ?? []
+            let flags = (Envelope(Files.contents(envelopeURL))?.flags ?? []).union(requestingRotation ? .rotationRequested : [])
             guard let sealed = seal(plain, passcode: passcode, flags: flags), Files.save(sealed.envelope.bytes, to: envelopeURL) else { return false }
             adopt(sealed, passcode: passcode)
             if Files.contents(plainURL) == plain { Files.remove(plainURL) }

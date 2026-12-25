@@ -130,6 +130,36 @@ final class DatabaseKeyTests: XCTestCase {
         XCTAssertNotNil(try DatabaseKey.open(in: folder, secrets: keyring) { XCTFail($0) }.encryption)
     }
 
+    func testANewPasscodeAsksForANewKeyAndTurningItOffDoesNot() throws {
+        let opened = try DatabaseKey.open(in: folder, secrets: keyring) { XCTFail($0) }.key
+        let hooks = PasscodeCredentialHooks.database(rootPath: { [folder] in folder.path }, encryption: { opened })
+        func stored(_ code: String) -> AppEncryptionParameters {
+            let key = AppEncryptionParameters(path: folder.path)
+            key.applyPasscode(code)
+            return key
+        }
+        func finish(_ work: (@escaping PasscodeCredentialSyncCompletion) -> Void) {
+            let done = expectation(description: "The passcode is stored")
+            work { result in
+                if case let .failure(error) = result { XCTFail("\(error)") }
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 10)
+        }
+        XCTAssertFalse(opened.rotationRequested())
+        finish { hooks.passcodeInstalled("1234", $0) }
+        XCTAssertTrue(stored("1234").rotationRequested())
+        XCTAssertTrue(stored("1234").beginRotation())
+        XCTAssertTrue(stored("1234").finishRotation())
+        XCTAssertFalse(stored("1234").rotationRequested())
+        finish { hooks.passcodeChanged("1234", "5678", $0) }
+        XCTAssertTrue(stored("5678").rotationRequested())
+        XCTAssertTrue(stored("5678").beginRotation())
+        XCTAssertTrue(stored("5678").finishRotation())
+        finish { hooks.passcodeDisabled("5678", $0) }
+        XCTAssertFalse(stored(AppEncryptionParameters.defaultKey()).rotationRequested())
+    }
+
     func testAnErasedKeyIsGoneFromTheKeyring() throws {
         let made = try key()
         XCTAssertTrue(writeLocalWipeMarker(rootPath: folder.path))

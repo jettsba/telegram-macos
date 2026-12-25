@@ -39,7 +39,7 @@ public func updateDatabasePasscode(rootPath: String?, current: String?, code: St
             throw failure ?? PasscodeCredentialSyncError.failed
         }
     } else {
-        guard encryption.change(code) else { throw PasscodeCredentialSyncError.failed }
+        guard encryption.change(code, requestingRotation: requestingRotation) else { throw PasscodeCredentialSyncError.failed }
     }
 }
 
@@ -48,7 +48,7 @@ public extension PasscodeCredentialHooks {
         var hooks = PasscodeCredentialHooks()
         func update(current: String?, code: String) throws {
             guard code != AppEncryptionParameters.defaultKey() else { throw PasscodeCredentialSyncError.invalidCode }
-            try updateDatabasePasscode(rootPath: rootPath(), current: current, code: code)
+            try updateDatabasePasscode(rootPath: rootPath(), current: current, code: code, requestingRotation: true)
         }
         hooks.passcodeInstalled = { code, completion in passcodeCredentialOperation(completion) { try update(current: nil, code: code) } }
         hooks.passcodeChanged = { current, code, completion in passcodeCredentialOperation(completion) { try update(current: current, code: code) } }
