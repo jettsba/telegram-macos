@@ -336,6 +336,21 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(try page(shows: title).contains("Log in by phone number"))
     }
 
+    func testAFolderWithTheKeyOfAnotherFolderKeepsItsDatabasesAsTheyAre() throws {
+        let root = folder.appendingPathComponent("root"), other = folder.appendingPathComponent("other"), key = ".tempkeyEncrypted.v2"
+        XCTAssertTrue(try page("--sample", folder.path, "--open", "settings.notifications", shows: "Private Chats").contains("Show Message Text"))
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        XCTAssertNotNil(try DatabaseKey.open(in: other, secrets: Platform.current.secrets) { _ in }.encryption)
+        for name in [key, "device-key.id"] {
+            try FileManager.default.removeItem(at: root.appendingPathComponent(name))
+            try FileManager.default.copyItem(at: other.appendingPathComponent(name), to: root.appendingPathComponent(name))
+        }
+        let account = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: root.path).first { $0.hasPrefix("account-") })
+        let database = root.appendingPathComponent(account + "/postbox/db/db_sqlite"), before = try Data(contentsOf: database)
+        XCTAssertFalse(try texts(shown()).contains(signIn))
+        XCTAssertEqual(try Data(contentsOf: database), before)
+    }
+
     func testAKeyThatLayUnprotectedIsReplacedWhenTheKeyringIsBack() throws {
         let root = folder.appendingPathComponent("root").path
         func start(_ environment: [String: String] = [:]) throws { XCTAssertTrue(try page("--sample", folder.path, "--open", "settings.notifications", shows: "Private Chats", environment: environment).contains("Show Message Text")) }
