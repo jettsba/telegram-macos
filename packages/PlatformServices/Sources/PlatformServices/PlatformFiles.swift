@@ -202,9 +202,16 @@ extension PlatformFiles {
     }
 
     public static func availableCapacity(_ directory: URL) -> Int64? {
+        #if canImport(Darwin)
         var information = statfs()
         guard statfs(directory.path, &information) == 0 else { return nil }
-        let (bytes, overflow) = Int64(clamping: information.f_bavail).multipliedReportingOverflow(by: Int64(information.f_bsize))
+        let unit = Int64(information.f_bsize)
+        #else
+        var information = statvfs()
+        guard statvfs(directory.path, &information) == 0 else { return nil }
+        let unit = Int64(information.f_frsize)
+        #endif
+        let (bytes, overflow) = Int64(clamping: information.f_bavail).multipliedReportingOverflow(by: unit)
         return overflow ? .max : bytes
     }
 
